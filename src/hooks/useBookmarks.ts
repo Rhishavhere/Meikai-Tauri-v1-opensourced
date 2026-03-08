@@ -42,9 +42,6 @@ async function loadBookmarksFromFile(): Promise<Bookmark[]> {
 
 async function saveBookmarksToFile(bookmarks: Bookmark[]): Promise<void> {
   try {
-    // Try to create the AppData directory if it doesn't exist
-    // We do this by simply attempting the write - Tauri creates parent dirs automatically
-    // If that fails, we try to create the directory first
     try {
       await writeTextFile(BOOKMARKS_FILE, JSON.stringify(bookmarks, null, 2), { baseDir: BaseDirectory.AppData });
     } catch {
@@ -52,27 +49,36 @@ async function saveBookmarksToFile(bookmarks: Bookmark[]): Promise<void> {
       await mkdir("", { baseDir: BaseDirectory.AppData, recursive: true });
       await writeTextFile(BOOKMARKS_FILE, JSON.stringify(bookmarks, null, 2), { baseDir: BaseDirectory.AppData });
     }
-  } catch {
-    // Failed to save bookmarks silently
+  } catch (err) {
+    // Re-throw so callers can handle the error
+    throw new Error(`Failed to save bookmarks: ${err}`);
   }
 }
 
 export function useBookmarks() {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Load bookmarks on mount
   useEffect(() => {
-    loadBookmarksFromFile().then((loaded) => {
-      setBookmarks(loaded);
-      setIsLoading(false);
-    });
+    loadBookmarksFromFile()
+      .then((loaded) => {
+        setBookmarks(loaded);
+        setIsLoading(false);
+      })
+      .catch(() => {
+        setError("Failed to load bookmarks. Your bookmarks may not be saved.");
+        setIsLoading(false);
+      });
   }, []);
 
   // Save to file whenever bookmarks change (after initial load)
   useEffect(() => {
     if (!isLoading) {
-      saveBookmarksToFile(bookmarks);
+      saveBookmarksToFile(bookmarks).catch(() => {
+        setError("Failed to save bookmarks. Changes may not persist.");
+      });
     }
   }, [bookmarks, isLoading]);
 
@@ -126,6 +132,10 @@ export function useBookmarks() {
     });
   }, []);
 
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
   // Get only starred bookmarks for quick links
   const starredBookmarks = bookmarks.filter((b) => b.starred);
 
@@ -133,6 +143,8 @@ export function useBookmarks() {
     bookmarks,
     starredBookmarks,
     isLoading,
+    error,
+    clearError,
     addBookmark,
     editBookmark,
     deleteBookmark,

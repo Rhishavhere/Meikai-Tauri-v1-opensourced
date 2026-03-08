@@ -54,25 +54,24 @@ export const SEARCH_ENGINES: Record<SearchEngine, { name: string; url: string; i
 async function loadSettingsFromFile(): Promise<Settings> {
   try {
     const fileExists = await exists(SETTINGS_FILE, { baseDir: BaseDirectory.AppData });
-    
+
     if (!fileExists) {
       await saveSettingsToFile(DEFAULT_SETTINGS);
       return DEFAULT_SETTINGS;
     }
-    
+
     const content = await readTextFile(SETTINGS_FILE, { baseDir: BaseDirectory.AppData });
     const loaded = JSON.parse(content);
-    // Merge with defaults to handle new settings
-    const merged = { ...DEFAULT_SETTINGS, ...loaded };
-    return merged;
+    // Merge with defaults to handle new settings added in future
+    return { ...DEFAULT_SETTINGS, ...loaded };
   } catch (error) {
-    return DEFAULT_SETTINGS;
+    console.error("Failed to load settings from file:", error);
+    throw new Error(`Failed to load settings: ${error}`);
   }
 }
 
 async function saveSettingsToFile(settings: Settings): Promise<void> {
   try {
-    // Check if directory exists, create if not
     try {
       const dirExists = await exists("", { baseDir: BaseDirectory.AppData });
       if (!dirExists) {
@@ -81,39 +80,47 @@ async function saveSettingsToFile(settings: Settings): Promise<void> {
     } catch {
       // Directory check/create may fail if already exists
     }
-    
+
     const content = JSON.stringify(settings, null, 2);
     await writeTextFile(SETTINGS_FILE, content, { baseDir: BaseDirectory.AppData });
-  } catch {
-    // Settings save failed silently
+  } catch (err) {
+    throw new Error(`Failed to save settings: ${err}`);
   }
 }
 
 export function useSettings() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
-
-  // Load settings on mount
-  useEffect(() => {
-    loadSettingsFromFile().then((loaded) => {
-      setSettings(loaded);
-      setIsLoading(false);
-      // Apply theme on load
-      applyTheme(loaded.theme);
-    });
-  }, []);
-
-  // Save to file whenever settings change (after initial load)
-  useEffect(() => {
-    if (!isLoading) {
-      saveSettingsToFile(settings);
-    }
-  }, [settings, isLoading]);
+  const [error, setError] = useState<string | null>(null);
 
   // Apply theme to document
   const applyTheme = useCallback((theme: Theme) => {
     document.documentElement.setAttribute("data-theme", theme);
   }, []);
+
+  // Load settings on mount
+  useEffect(() => {
+    loadSettingsFromFile()
+      .then((loaded) => {
+        setSettings(loaded);
+        setIsLoading(false);
+        applyTheme(loaded.theme);
+      })
+      .catch(() => {
+        setError("Failed to load settings. Using defaults.");
+        setIsLoading(false);
+        applyTheme(DEFAULT_SETTINGS.theme);
+      });
+  }, [applyTheme]);
+
+  // Save to file whenever settings change (after initial load)
+  useEffect(() => {
+    if (!isLoading) {
+      saveSettingsToFile(settings).catch(() => {
+        setError("Failed to save settings. Changes may not persist.");
+      });
+    }
+  }, [settings, isLoading]);
 
   const updateSetting = useCallback(<K extends keyof Settings>(key: K, value: Settings[K]) => {
     setSettings((prev) => {
@@ -150,6 +157,10 @@ export function useSettings() {
     applyTheme(DEFAULT_SETTINGS.theme);
   }, [applyTheme]);
 
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
+
   // Get search URL for a query
   const getSearchUrl = useCallback((query: string) => {
     const engine = SEARCH_ENGINES[settings.searchEngine];
@@ -159,6 +170,8 @@ export function useSettings() {
   return {
     settings,
     isLoading,
+    error,
+    clearError,
     setTheme,
     setSearchEngine,
     setQuickLinksLimit,
